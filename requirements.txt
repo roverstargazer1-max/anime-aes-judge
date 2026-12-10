@@ -1,0 +1,10 @@
+torch>=2.7
+torchvision
+transformers>=5.0
+timm
+safetensors
+pillow
+opencv-python-headless
+numpy
+scipy
+huggingface_hub

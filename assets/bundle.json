@@ -1,0 +1,395 @@
+{
+  "version": "anime-aes-judge-1.0",
+  "model_name": "Anime Aesthetic Judge (6-Backbone Pure-Visual Ensemble)",
+  "v5_independent": true,
+  "domain_id_independent": true,
+  "default_mode": "auto",
+  "operating_points": [
+    {
+      "key": "strict",
+      "label": "严选高纯度",
+      "cutoff": 7.35,
+      "desc": "验证集真≥6 纯净度 ≥95.5% 对应阈值，适合高纯度精选"
+    },
+    {
+      "key": "balanced",
+      "label": "默认均衡",
+      "cutoff": 7.0,
+      "desc": "验证集加权 MCC@7 选定的默认阈值，兼顾纯净度与召回率"
+    },
+    {
+      "key": "loose",
+      "label": "宽容高召回",
+      "cutoff": 6.3,
+      "desc": "验证集真≥8 保留率 ≥95% 且 Recall@7 ≥84% 对应阈值，适合初筛后人工复核"
+    }
+  ],
+  "n_trainpool": 12284,
+  "cascade": {
+    "description": "2-stage cascade: run fast (5-backbone) on all images, escalate boundary-band / extreme-AR / dense-comic images to PixAI-Tagger-v1.0 full (6-backbone).",
+    "band_below": 0.5,
+    "band_above": 0.6,
+    "ar_threshold": 1.85,
+    "comic_score_thr": 1.65,
+    "comic_mono_score_thr": 1.15,
+    "comic_mono_frac_thr": 0.65,
+    "probe_indices": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "probe_mean": [
+      -21.133957,
+      -9.857495,
+      -13.140012,
+      -14.038567,
+      -6.154444,
+      -3.624459
+    ],
+    "probe_std": [
+      2.617593,
+      2.0298,
+      2.110533,
+      1.834783,
+      1.322605,
+      1.370166
+    ],
+    "comic_z_mean": 0.370926,
+    "comic_z_std": 1.654955
+  },
+  "modes": {
+    "full": {
+      "members": [
+        {
+          "id": "mkl6_sharp",
+          "family": "mkl6",
+          "ckpt": "exp17_mkl6.pt",
+          "variant": "all6_sharp",
+          "repr": "logit",
+          "weight": 0.14,
+          "scale": 1.061579,
+          "bias": [
+            0.026644,
+            0.217555,
+            0.368995,
+            0.298514
+          ]
+        },
+        {
+          "id": "mkl6_smooth",
+          "family": "mkl6",
+          "ckpt": "exp17_mkl6.pt",
+          "variant": "all6_smooth",
+          "repr": "logit",
+          "weight": 0.14,
+          "scale": 1.091247,
+          "bias": [
+            -0.023039,
+            0.193355,
+            0.335626,
+            0.338098
+          ]
+        },
+        {
+          "id": "mkl6_debias",
+          "family": "mkl6",
+          "ckpt": "exp17_mkl6.pt",
+          "variant": "all6_debias",
+          "repr": "logit",
+          "weight": 0.08,
+          "scale": 1.155813,
+          "bias": [
+            0.001484,
+            0.143348,
+            0.244123,
+            0.349711
+          ]
+        },
+        {
+          "id": "mkl6_nonswin",
+          "family": "mkl6_ns",
+          "ckpt": "exp17_mkl6.pt",
+          "variant": "nonswin6",
+          "repr": "logit",
+          "weight": 0.1,
+          "scale": 1.059002,
+          "bias": [
+            0.016696,
+            0.240327,
+            0.353098,
+            0.318311
+          ]
+        },
+        {
+          "id": "filmres6_cl",
+          "family": "filmres",
+          "ckpt": "exp18_filmres6_cl.pt",
+          "variant": null,
+          "repr": "logit",
+          "weight": 0.22,
+          "scale": 0.915143,
+          "bias": [
+            0.388721,
+            0.233573,
+            0.138928,
+            0.001787
+          ]
+        },
+        {
+          "id": "xattn6_clean",
+          "family": "xattn",
+          "ckpt": "exp19_xattn6_clean.pt",
+          "variant": null,
+          "repr": "logit",
+          "weight": 0.2,
+          "scale": 0.844846,
+          "bias": [
+            0.505587,
+            0.324247,
+            0.156496,
+            -0.148079
+          ]
+        },
+        {
+          "id": "gated5_focal",
+          "family": "gated",
+          "ckpt": "exp10_gated_all5_focal_margin.pt",
+          "variant": null,
+          "repr": "prob_to_logit",
+          "weight": 0.06,
+          "scale": 1.141013,
+          "bias": [
+            0.077602,
+            0.025725,
+            0.125675,
+            0.13592
+          ]
+        },
+        {
+          "id": "gated5_nonswin",
+          "family": "gated_ns",
+          "ckpt": "exp08_gated_nonswin_expert.pt",
+          "variant": null,
+          "repr": "prob_to_logit",
+          "weight": 0.06,
+          "scale": 0.963119,
+          "bias": [
+            0.195331,
+            0.229034,
+            0.207336,
+            0.139306
+          ]
+        }
+      ],
+      "global_affine": {
+        "scale": 1.0594409704208374,
+        "bias": [
+          -0.029070446267724037,
+          -0.003933813888579607,
+          0.01660403236746788,
+          0.09507077932357788
+        ]
+      },
+      "cal": {
+        "cuts_z": [
+          -2.216777023067504,
+          -0.3658163620891301,
+          1.0305830046134592,
+          2.072596013870094
+        ],
+        "scale_lo": 0.6178999793183281,
+        "scale_hi": 1.290743165226547
+      },
+      "z_cut_weights": [
+        0.18,
+        0.24,
+        0.38,
+        0.2
+      ],
+      "clip_p": 1e-05
+    },
+    "fast": {
+      "members": [
+        {
+          "id": "mkl5_smooth",
+          "family": "mkl5",
+          "ckpt": "exp12_multikernel_all5.pt",
+          "variant": "all5",
+          "repr": "prob_to_logit",
+          "weight": 0.06067629827878085,
+          "scale": 1.248358,
+          "bias": [
+            -0.130314,
+            0.047994,
+            0.145981,
+            0.335715
+          ]
+        },
+        {
+          "id": "mkl5_sharp",
+          "family": "mkl5",
+          "ckpt": "exp16_multikernel_tuned.pt",
+          "variant": "all5_bal",
+          "repr": "prob_to_logit",
+          "weight": 0.0674850909096344,
+          "scale": 1.045244,
+          "bias": [
+            0.032317,
+            0.220986,
+            0.339679,
+            0.290723
+          ]
+        },
+        {
+          "id": "mkl5_debias",
+          "family": "mkl5",
+          "ckpt": "exp16_multikernel_tuned.pt",
+          "variant": "all5_deb",
+          "repr": "prob_to_logit",
+          "weight": 0.06548769311067495,
+          "scale": 1.10761,
+          "bias": [
+            0.042682,
+            0.183429,
+            0.275139,
+            0.29277
+          ]
+        },
+        {
+          "id": "mkl5_nonswin",
+          "family": "mkl5_ns",
+          "ckpt": "exp16_multikernel_tuned.pt",
+          "variant": "nonswin_bal",
+          "repr": "prob_to_logit",
+          "weight": 0.16104258193829052,
+          "scale": 1.007908,
+          "bias": [
+            0.065951,
+            0.258664,
+            0.361589,
+            0.258659
+          ]
+        },
+        {
+          "id": "filmres5_cl",
+          "family": "filmres",
+          "ckpt": "exp14_cl_denoised_filmres.pt",
+          "variant": null,
+          "repr": "prob_to_logit",
+          "weight": 0.17415188706149523,
+          "scale": 1.065709,
+          "bias": [
+            0.154813,
+            0.101933,
+            0.096255,
+            0.101579
+          ]
+        },
+        {
+          "id": "xattn5_clean",
+          "family": "xattn",
+          "ckpt": "exp11_xattn_transformer_all5.pt",
+          "variant": null,
+          "repr": "prob_to_logit",
+          "weight": 0.14919224589384236,
+          "scale": 0.902561,
+          "bias": [
+            0.290694,
+            0.143642,
+            0.128426,
+            -0.006634
+          ]
+        },
+        {
+          "id": "gated5_v1",
+          "family": "gated",
+          "ckpt": "exp07_gated_all5_v1.pt",
+          "variant": null,
+          "repr": "prob_to_logit",
+          "weight": 0.06184633214275322,
+          "scale": 0.913799,
+          "bias": [
+            0.213566,
+            0.152084,
+            0.209254,
+            0.14701
+          ]
+        },
+        {
+          "id": "gated5_nonswin",
+          "family": "gated_ns",
+          "ckpt": "exp08_gated_nonswin_expert.pt",
+          "variant": null,
+          "repr": "prob_to_logit",
+          "weight": 0.14232978467566829,
+          "scale": 0.963119,
+          "bias": [
+            0.195331,
+            0.229034,
+            0.207336,
+            0.139306
+          ]
+        },
+        {
+          "id": "gated5_debias",
+          "family": "gated",
+          "ckpt": "exp09_gated_all5_debias_bt.pt",
+          "variant": null,
+          "repr": "prob_to_logit",
+          "weight": 0.056997515255035956,
+          "scale": 1.003094,
+          "bias": [
+            0.331805,
+            0.173525,
+            0.139947,
+            0.133731
+          ]
+        },
+        {
+          "id": "gated5_focal",
+          "family": "gated",
+          "ckpt": "exp10_gated_all5_focal_margin.pt",
+          "variant": null,
+          "repr": "prob_to_logit",
+          "weight": 0.06079057073382419,
+          "scale": 1.141013,
+          "bias": [
+            0.077602,
+            0.025725,
+            0.125675,
+            0.13592
+          ]
+        }
+      ],
+      "global_affine": {
+        "scale": 1.1040489673614502,
+        "bias": [
+          -0.13187769055366516,
+          -0.050143249332904816,
+          0.0029105907306075096,
+          0.13409365713596344
+        ]
+      },
+      "cal": {
+        "cuts_z": [
+          -2.4239189746458187,
+          -0.23702610565493645,
+          0.8975462660616763,
+          1.9953386405635933
+        ],
+        "scale_lo": 0.5777479038410692,
+        "scale_hi": 1.4591504546878
+      },
+      "z_cut_weights": [
+        0.18,
+        0.24,
+        0.38,
+        0.2
+      ],
+      "clip_p": 1e-05
+    }
+  }
+}

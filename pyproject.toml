@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anime-aes-judge"
+version = "1.0.0"
+description = "Standalone anime aesthetic scoring and offline visual review"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+dynamic = ["dependencies"]
+
+[project.scripts]
+anime-aes-judge = "anime_aes_judge.cli:main"
+
+[project.urls]
+Repository = "https://github.com/roverstargazer1-max/anime-aes-judge"
+
+[tool.setuptools]
+packages = ["anime_aes_judge", "anime_aes_judge.assets"]
+
+[tool.setuptools.package-dir]
+"anime_aes_judge.assets" = "assets"
+
+[tool.setuptools.package-data]
+"anime_aes_judge.assets" = ["*.json", "SHA256SUMS.txt"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}

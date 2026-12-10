@@ -1,0 +1,3 @@
+93f9ea10a96acda0de4fa86d386ade717b1465a79d1ca36ead338cc2a31050b6  anime-aes-judge-full6-weights-v1.0.0.tar
+e4723bd2a8b146fa94e37211e6ebe58d75b8cbcaf172d9aba83428b37993dc72  anime-aes-judge-fast5-extra-weights-v1.0.0.tar
+f3767a47d6d8baa88c1de50fbf2be44aa5da6c3a9a348539e391d1e84454384d  anime-aes-judge-ref-bank-v1.0.0.safetensors
