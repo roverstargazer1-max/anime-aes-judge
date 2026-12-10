@@ -1,6 +1,11 @@
 # Anime Aesthetic Judge
 
-面向动漫插画的本地美学打分器。给图片打 1–10 分，按阈值筛选，再用离线画廊复核。模型只读图像，不需要提示词、文件夹标签或网络推理。分数反映这套评审标准，不代表作品的客观质量。
+> **声明 / Disclaimer**
+> 本模型**纯属个人用途与个人审美偏好**训练，输出分数仅反映作者本人的主观二次元插画筛选口味，**不代表任何作品、画师或画风的客观艺术质量评价**。
+>
+> This project and its weights were created **strictly for personal use and personal aesthetic preference**. Predicted scores reflect only the author's subjective anime illustration curation taste and do **not** represent an objective measure of artistic quality.
+
+面向动漫插画的本地美学打分器。给图片打 1–10 分，按阈值筛选，再用离线画廊复核。模型只读图像，不需要提示词、文件夹标签或网络推理。
 
 ## 快速开始 / English quickstart
 
@@ -58,12 +63,12 @@ flowchart LR
 
 ```sh
 anime-aes-judge download --all --models-dir ./models --weights-dir ./weights
-anime-aes-judge download --backbones --hf-endpoint https://your-hf-mirror.example
+anime-aes-judge download --all --hf-endpoint https://your-hf-mirror.example
 anime-aes-judge download --weights --from-local-dir ./release-assets
 anime-aes-judge download --check --models-dir ./models --weights-dir ./weights
 ```
 
-`--weights` 默认从 [v1.0.0 GitHub Release](https://github.com/roverstargazer1-max/anime-aes-judge/releases/tag/v1.0.0) 获取三份固定资产。也可以从本地目录安装，文件通过内置 SHA-256 校验后才解包。只用 full 模式时可加 `--full-only`。只用 fast 时可对骨干下载和检查加 `--no-pixai`。NaFlex 视觉模型首次准备需要约 6.3 GB 临时磁盘空间。
+`--weights` 默认从 [Hugging Face 模型库（`rover-stargazer/anime-aes-judge`）](https://huggingface.co/rover-stargazer/anime-aes-judge) 的固定修订 `1993030c493a` 下载三份权重资产（合计约 `1.17 GiB`），同样支持 `--hf-endpoint` 镜像站；也可通过 `--from-local-dir` 从本地目录离线安装。所有文件均经内置 SHA-256 校验通过后才解包。只用 full 模式时可加 `--full-only`。只用 fast 时可对骨干下载和检查加 `--no-pixai`。NaFlex 视觉模型首次准备需要约 6.3 GB 临时磁盘空间。
 
 已有骨干目录可以直接传给 `score --models-dir`，用相同的 `--models-dir` 和 `--weights-dir` 运行 `download --check` 可以确认所需文件是否齐全，无需联网。骨干固定修订和文件清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 

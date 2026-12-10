@@ -308,6 +308,41 @@ class DownloaderTests(TempCase):
             self.assertRegex(console.lower(), r"sha.?256|checksum|digest")
             self.assertFalse((rejected / "ref_bank.safetensors").exists())
 
+    def test_hf_weight_download_defaults_and_cleanup(self):
+        assets, target = self.root / "assets", self.root / "weights"
+        assets.mkdir()
+        payloads = {}
+        for name, checkpoints in downloader.WEIGHT_FILES.items():
+            src = self.root / f"src-{name}"
+            _tar(src, dict.fromkeys(checkpoints, b"synthetic"))
+            payloads[name] = src.read_bytes()
+        payloads[downloader.REF_ASSET] = b"synthetic"
+        checksums = [f"{hashlib.sha256(data).hexdigest()}  {name}" for name, data in sorted(payloads.items())]
+        (assets / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n", encoding="ascii")
+        calls = []
+
+        def fake_fetch(repo, filename, revision, directory, endpoint):
+            calls.append((repo, filename, revision, endpoint))
+            dest = Path(directory) / filename
+            dest.write_bytes(payloads[filename])
+            return dest
+
+        with patch.object(downloader, "ASSETS_DIR", assets), patch.object(downloader, "_fetch_hf_weight", fake_fetch):
+            code, console = _invoke(
+                downloader.main,
+                ["--weights", "--weights-dir", target, "--full-only", "--hf-endpoint", "https://mirror.example/"],
+            )
+            self.assertEqual(code, 0, console)
+        self.assertEqual(
+            calls,
+            [
+                (downloader.DEFAULT_REPO, downloader.FULL_ASSET, downloader.DEFAULT_REVISION, "https://mirror.example"),
+                (downloader.DEFAULT_REPO, downloader.REF_ASSET, downloader.DEFAULT_REVISION, "https://mirror.example"),
+            ],
+        )
+        self.assertFalse((target / ".downloads").exists())
+        self.assertEqual((target / "ref_bank.safetensors").read_bytes(), b"synthetic")
+
 
 class AssetSchemaTests(unittest.TestCase):
     def test_bundle_and_pixai_meta(self):

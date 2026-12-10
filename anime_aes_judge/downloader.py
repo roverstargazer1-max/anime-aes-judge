@@ -11,17 +11,16 @@ import shutil
 import sys
 import tarfile
 import tempfile
-import time
 from collections.abc import Collection
 from dataclasses import dataclass
-from http.client import HTTPException
 from pathlib import Path
-from urllib import error, parse, request
+from urllib import parse
 
 from . import ASSETS_DIR
 
-DEFAULT_REPO = "roverstargazer1-max/anime-aes-judge"
-DEFAULT_TAG = "v1.0.0"
+DEFAULT_REPO = "rover-stargazer/anime-aes-judge"
+DEFAULT_REVISION = "1993030c493a6b14f8f52bb95a914f89f445cc2d"
+DEFAULT_TAG = DEFAULT_REVISION
 REF_ASSET = "anime-aes-judge-ref-bank-v1.0.0.safetensors"
 FULL_ASSET = "anime-aes-judge-full6-weights-v1.0.0.tar"
 FAST_ASSET = "anime-aes-judge-fast5-extra-weights-v1.0.0.tar"
@@ -158,73 +157,37 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _normalize_endpoint(endpoint: str | None) -> str | None:
+    if not endpoint:
+        return None
+    url = parse.urlsplit(endpoint)
+    if url.scheme not in {"https", "http"} or not url.hostname or url.username or url.query or url.fragment:
+        raise ValueError("--hf-endpoint must be an HTTP(S) base URL without credentials")
+    return endpoint.rstrip("/")
+
+
 def _release_assets(full_only: bool) -> tuple[str, ...]:
     return (FULL_ASSET, REF_ASSET) if full_only else (FULL_ASSET, FAST_ASSET, REF_ASSET)
 
 
-def _range_response(response, offset: int) -> tuple[str, int | None]:
-    if response.status == 206:
-        match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""))
-        if match is None:
-            raise OSError("Invalid Content-Range response")
-        start, stop, total = map(int, match.groups())
-        if start != offset or not start <= stop < total:
-            raise OSError("Server returned a different range")
-        return ("ab" if offset else "wb"), total
-    if response.status != 200:
-        raise OSError(f"Unexpected HTTP status {response.status}")
-    size = response.headers.get("Content-Length")
-    return "wb", int(size) if size and size.isdecimal() else None
+def _fetch_hf_weight(repo: str, filename: str, revision: str, directory: Path, endpoint: str | None) -> Path:
+    from huggingface_hub import hf_hub_download
 
-
-def _download_asset(url: str, path: Path, digest: str) -> None:
-    """Resume public HTTP release downloads; only a manifest match counts as complete."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if _present(path) and sha256(path) == digest:
-        return
-    part = path.with_name(path.name + ".part")
-    if _present(part) and sha256(part) == digest:
-        part.replace(path)
-        return
-
-    for attempt in range(4):
-        offset = part.stat().st_size if part.exists() else 0
-        headers = {"Accept-Encoding": "identity", "User-Agent": "anime-aes-judge"}
-        if offset:
-            headers["Range"] = f"bytes={offset}-"
-        try:
-            with request.urlopen(request.Request(url, headers=headers), timeout=45) as response:
-                mode, total = _range_response(response, offset)
-                transferred = offset if mode == "ab" else 0
-                print(f"Downloading {path.name} from {transferred / 2**20:.1f} MiB", flush=True)
-                updated = time.monotonic()
-                with part.open(mode) as out:
-                    for block in iter(lambda: response.read(_CHUNK), b""):
-                        out.write(block)
-                        transferred += len(block)
-                        if time.monotonic() - updated >= 2:
-                            progress = f"{transferred / 2**20:.1f}"
-                            if total is not None:
-                                progress += f"/{total / 2**20:.1f}"
-                            print(f"  {path.name}: {progress} MiB", flush=True)
-                            updated = time.monotonic()
-            if total is not None and transferred != total:
-                raise OSError("Response ended before the complete asset was received")
-            if sha256(part) != digest:
-                part.unlink()
-                raise OSError("SHA-256 mismatch; discarded the damaged download")
-            part.replace(path)
-            return
-        except (OSError, HTTPException) as exc:
-            if isinstance(exc, error.HTTPError):
-                if exc.code == 416 and offset:
-                    part.unlink(missing_ok=True)
-                elif exc.code in {401, 403, 404}:
-                    raise OSError(f"{path.name}: HTTP {exc.code}; check --repo and --tag") from None
-            if attempt == 3:
-                raise OSError(f"{path.name}: download failed ({exc})") from None
-            print(f"  {path.name}: transfer interrupted, retrying", flush=True)
-            time.sleep(1 + attempt)
+    short = revision[:12] if re.fullmatch(r"[a-fA-F0-9]{40}", revision) else revision
+    print(f"Downloading {repo}@{short} / {filename}", flush=True)
+    try:
+        return Path(
+            hf_hub_download(
+                repo_id=repo,
+                filename=filename,
+                revision=revision,
+                local_dir=directory,
+                endpoint=endpoint,
+                token=False,
+            )
+        )
+    except Exception as exc:
+        raise RuntimeError(f"{repo}/{filename}: {exc}") from None
 
 
 def _member_parts(name: str) -> tuple[str, ...]:
@@ -295,12 +258,18 @@ def _install_weights(args) -> None:
             raise ValueError("--repo must be an owner/repository slug")
         if any(part in {".", ".."} for part in args.repo.split("/")):
             raise ValueError("--repo must be an owner/repository slug")
-        if not args.tag or args.tag in {".", ".."}:
-            raise ValueError("--tag must be a release tag")
-        root = f"https://github.com/{args.repo}/releases/download/{parse.quote(args.tag, safe='')}"
-        sources = {name: weights / ".downloads" / name for name in names}
-        for name, source in sources.items():
-            _download_asset(f"{root}/{name}", source, manifest[name])
+        if not args.revision or args.revision in {".", ".."}:
+            raise ValueError("--revision must be a Hugging Face branch, tag, or commit SHA")
+        endpoint = _normalize_endpoint(args.hf_endpoint)
+        staging = weights / ".downloads"
+        staging.mkdir(parents=True, exist_ok=True)
+        sources = {}
+        for name in names:
+            cached = staging / name
+            if _present(cached) and sha256(cached) == manifest[name]:
+                sources[name] = cached
+            else:
+                sources[name] = _fetch_hf_weight(args.repo, name, args.revision, staging, endpoint)
 
     for name, source in sources.items():
         if not source.is_file():
@@ -319,11 +288,7 @@ def _install_weights(args) -> None:
             print(f"Extracted {len(WEIGHT_FILES[name])} checkpoints from {name}", flush=True)
 
     if args.from_local_dir is None:
-        for source in sources.values():
-            source.unlink()
-        folder = weights / ".downloads"
-        if not any(folder.iterdir()):
-            folder.rmdir()
+        shutil.rmtree(weights / ".downloads", ignore_errors=True)
 
 
 def extract_naflex_vision(source: Path, destination: Path) -> None:
@@ -356,11 +321,7 @@ def extract_naflex_vision(source: Path, destination: Path) -> None:
 def _download_backbones(models_dir: Path, endpoint: str | None, no_pixai: bool) -> None:
     from huggingface_hub import hf_hub_download
 
-    if endpoint:
-        url = parse.urlsplit(endpoint)
-        if url.scheme not in {"https", "http"} or not url.hostname or url.username or url.query or url.fragment:
-            raise ValueError("--hf-endpoint must be an HTTP(S) base URL without credentials")
-        endpoint = endpoint.rstrip("/")
+    endpoint = _normalize_endpoint(endpoint)
 
     def fetch(item: Backbone, filename: str, directory: Path) -> None:
         print(f"Downloading {item.repo}@{item.revision[:12]} / {filename}", flush=True)
@@ -405,8 +366,8 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
     action.add_argument("--check", action="store_true", help="check local runtime files without downloading")
     parser.add_argument("--weights-dir", type=Path, default=Path("weights"))
     parser.add_argument("--models-dir", type=Path, default=Path("models"))
-    parser.add_argument("--repo", default=DEFAULT_REPO, help="GitHub release owner/repository")
-    parser.add_argument("--tag", default=DEFAULT_TAG, help="GitHub release tag")
+    parser.add_argument("--repo", default=DEFAULT_REPO, help="Hugging Face weight model owner/repository")
+    parser.add_argument("--revision", "--tag", dest="revision", default=DEFAULT_REVISION, help="Hugging Face weight revision (commit SHA, tag, or branch)")
     parser.add_argument("--from-local-dir", type=Path, help="verify and unpack weights already downloaded")
     parser.add_argument("--full-only", action="store_true", help="skip the fast5-extra checkpoint archive")
     parser.add_argument("--no-pixai", action="store_true", help="skip the PixAI backbone (fast mode only)")
