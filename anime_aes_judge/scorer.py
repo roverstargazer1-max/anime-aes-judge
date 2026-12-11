@@ -192,6 +192,33 @@ def _vision_dtype(device: str) -> torch.dtype:
     return torch.bfloat16 if (major >= 8 and torch.cuda.is_bf16_supported()) else torch.float16
 
 
+def _vision_encoder_layers(model):
+    """Return encoder layers across transformers versions with or without a nested vision_model."""
+    return getattr(model, "vision_model", model).encoder.layers
+
+
+def _has_naflex_fast_path(proc) -> bool:
+    if not (
+        getattr(proc, "backend", None) == "torchvision"
+        and getattr(proc, "patch_size", None) == 16
+        and getattr(proc, "do_resize", False)
+        and getattr(proc, "do_normalize", False)
+        and getattr(proc, "do_rescale", False)
+        and tuple(getattr(proc, "image_mean", ())) == tuple(getattr(proc, "image_std", ())) == (0.5,) * 3
+        and getattr(proc, "rescale_factor", None) == 1.0 / 255.0
+        and hasattr(proc, "process_image")
+        and hasattr(proc, "resize")
+        and hasattr(proc, "resample")
+    ):
+        return False
+    try:
+        from transformers.image_utils import SizeDict  # noqa: F401
+        from transformers.models.siglip2.image_processing_siglip2 import get_image_size_for_max_num_patches  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 class BackbonePool:
     """Lazy-loading backbone cache supporting resident mode (>=10 GB VRAM) or low-VRAM staged unload."""
 
@@ -432,15 +459,9 @@ class _Stage2:
         self.amp_dtype = amp_dtype
         self.dst = None
         self.mask = None
-        proc = self.proc_naf
-        self.byte_patches = (
-            proc.backend == "torchvision" and proc.patch_size == 16
-            and proc.do_resize and proc.do_normalize and proc.do_rescale
-            and tuple(proc.image_mean) == tuple(proc.image_std) == (0.5,) * 3
-            and proc.rescale_factor == 1.0 / 255.0
-        )
-        l384 = self.m384.vision_model.encoder.layers
-        naf = self.m_naf.vision_model.encoder.layers
+        self.byte_patches = _has_naflex_fast_path(self.proc_naf)
+        l384 = _vision_encoder_layers(self.m384)
+        naf = _vision_encoder_layers(self.m_naf)
         self.hooks = [
             l384[17].register_forward_hook(self._pool("so384_mid18")),
             l384[22].register_forward_hook(self._pool("so384_mid23")),
@@ -451,7 +472,7 @@ class _Stage2:
         def hook(_layer, _inputs, output):
             if self.dst is not None:
                 dst, out = self.dst
-                hidden = output.float()
+                hidden = (output[0] if isinstance(output, tuple) else output).float()
                 if masked:
                     mask = self.mask.float().unsqueeze(-1)
                     pooled = (hidden * mask).sum(dim=1) / mask.sum(dim=1).clamp_min(1.0)
