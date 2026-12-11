@@ -187,14 +187,20 @@ def _load_ricecake(model_dir: Path):
     return module
 
 
+def _vision_dtype(device: str) -> torch.dtype:
+    major, _ = torch.cuda.get_device_capability(device)
+    return torch.bfloat16 if (major >= 8 and torch.cuda.is_bf16_supported()) else torch.float16
+
+
 class BackbonePool:
     """Lazy-loading backbone cache supporting resident mode (>=10 GB VRAM) or low-VRAM staged unload."""
 
-    def __init__(self, models_dir: Path, device: str, resident: bool, pixai_meta: dict | None):
+    def __init__(self, models_dir: Path, device: str, resident: bool, pixai_meta: dict | None, amp_dtype: torch.dtype | None = None):
         self.models_dir = models_dir
         self.device = device
         self.resident = resident
         self.pixai_meta = pixai_meta
+        self.amp_dtype = _vision_dtype(device) if amp_dtype is None else amp_dtype
         self.s1 = None
         self.s2 = None
         self.pix = None
@@ -216,7 +222,7 @@ class BackbonePool:
             rc_scorer = _load_ricecake(rc_dir)
 
             sig_tok = AutoTokenizer.from_pretrained(str(self.models_dir / "siglip"), local_files_only=True)
-            sig_full = SiglipModel.from_pretrained(str(self.models_dir / "siglip"), local_files_only=True, dtype=torch.bfloat16, attn_implementation="sdpa").eval().to(self.device)
+            sig_full = SiglipModel.from_pretrained(str(self.models_dir / "siglip"), local_files_only=True, dtype=self.amp_dtype, attn_implementation="sdpa").eval().to(self.device)
             with torch.inference_mode():
                 if sig_tok.pad_token_id is None:
                     sig_tok.pad_token_id = 0
@@ -265,9 +271,9 @@ class BackbonePool:
         if self.s2 is None:
             t0 = time.perf_counter()
             from transformers import AutoImageProcessor, Siglip2VisionModel, SiglipVisionModel
-            m384 = SiglipVisionModel.from_pretrained(str(self.models_dir / "evaluation" / "silva-vision"), local_files_only=True, dtype=torch.bfloat16, attn_implementation="sdpa").eval().to(self.device)
+            m384 = SiglipVisionModel.from_pretrained(str(self.models_dir / "evaluation" / "silva-vision"), local_files_only=True, dtype=self.amp_dtype, attn_implementation="sdpa").eval().to(self.device)
             proc_naf = AutoImageProcessor.from_pretrained(str(self.models_dir / "evaluation" / "ricecake-siglip2" / "vision"), local_files_only=True)
-            m_naf = Siglip2VisionModel.from_pretrained(str(self.models_dir / "evaluation" / "ricecake-siglip2" / "vision"), local_files_only=True, dtype=torch.bfloat16, attn_implementation="sdpa").eval().to(self.device)
+            m_naf = Siglip2VisionModel.from_pretrained(str(self.models_dir / "evaluation" / "ricecake-siglip2" / "vision"), local_files_only=True, dtype=self.amp_dtype, attn_implementation="sdpa").eval().to(self.device)
             self.s2 = (m384, proc_naf, m_naf)
             self.load_seconds += time.perf_counter() - t0
         return self.s2
@@ -284,7 +290,7 @@ class BackbonePool:
             from transformers import AutoModel
             pix_dir = self.models_dir / "pixai"
             tag_ids_t = torch.tensor(self.pixai_meta["tag_ids"], device=self.device, dtype=torch.long)
-            pm = AutoModel.from_pretrained(str(pix_dir), local_files_only=True, trust_remote_code=True, dtype=torch.bfloat16).eval().to(self.device)
+            pm = AutoModel.from_pretrained(str(pix_dir), local_files_only=True, trust_remote_code=True, dtype=self.amp_dtype).eval().to(self.device)
             sub_w = pm.head.weight.index_select(0, tag_ids_t).detach().clone()
             sub_b = pm.head.bias.index_select(0, tag_ids_t).detach().clone()
             del pm.head  # free unused 30,877-class linear head (~63 MB VRAM)
@@ -381,7 +387,7 @@ _BASE_DIMS = {
 _FP32_FEATURES = {"siglip_b224_text_probes", "danbooru_aes_logits"}
 
 
-def _s1_forward(models, data, out, off, bs):
+def _s1_forward(models, data, out, off, bs, amp_dtype: torch.dtype):
     sig_vis, text_feat, logit_scale, logit_bias, csd, csd_mean, csd_std, swin, dan_head = models
     for start in range(0, len(data["s224"]), bs):
         b = min(bs, len(data["s224"]) - start)
@@ -392,7 +398,7 @@ def _s1_forward(models, data, out, off, bs):
             return data[name][src].permute(0, 3, 1, 2).float().div_(255.0)
 
         s_in = (pixels("s224") - 0.5) / 0.5
-        sb = sig_vis(pixel_values=torch.cat([s_in, s_in.flip(3)], dim=0).to(torch.bfloat16)).pooler_output.float()
+        sb = sig_vis(pixel_values=torch.cat([s_in, s_in.flip(3)], dim=0).to(amp_dtype)).pooler_output.float()
         sb_o, sb_f = sb[:b], sb[b:]
         out["siglip_b224"][dst] = sb_o
         out["siglip_b224_flip"][dst] = sb_f
@@ -407,7 +413,7 @@ def _s1_forward(models, data, out, off, bs):
         out["csd_detail"][dst] = co[2 * b:]
 
         sw_in = (pixels("sw").flip(1) - 0.5) / 0.5
-        with torch.autocast("cuda", torch.bfloat16):
+        with torch.autocast("cuda", amp_dtype):
             x_o = swin.layers[2](swin.layers[1](swin.layers[0](swin.patch_embed(sw_in))))
             s2_feat = x_o.mean(dim=(1, 2) if x_o.ndim == 4 else 1)
             sw_o = swin.head.global_pool(swin.norm(swin.layers[3](x_o))).float()
@@ -421,8 +427,9 @@ def _s1_forward(models, data, out, off, bs):
 
 
 class _Stage2:
-    def __init__(self, models):
+    def __init__(self, models, amp_dtype: torch.dtype):
         self.m384, self.proc_naf, self.m_naf = models
+        self.amp_dtype = amp_dtype
         self.dst = None
         self.mask = None
         proc = self.proc_naf
@@ -459,7 +466,7 @@ class _Stage2:
             return {"x384": x384, **_naflex_byte_patches(self.proc_naf, im)}
         naf = self.proc_naf(images=im, max_num_patches=1024, return_tensors="pt")
         return {
-            "x384": x384, "pixel_values": naf["pixel_values"][0].to(torch.bfloat16),
+            "x384": x384, "pixel_values": naf["pixel_values"][0].to(self.amp_dtype),
             "pixel_attention_mask": naf["pixel_attention_mask"][0],
             # The HF embedding code needs these sizes as Python integers.
             "spatial_shapes": naf["spatial_shapes"][0],
@@ -471,7 +478,7 @@ class _Stage2:
             src = slice(start, start + b)
             dst = slice(off + start, off + start + b)
             x384 = data["x384"][src].permute(0, 3, 1, 2).float().div_(255.0)
-            x384 = ((x384 - 0.5) / 0.5).to(torch.bfloat16)
+            x384 = ((x384 - 0.5) / 0.5).to(self.amp_dtype)
             self.dst = (dst, out)
             out["so384"][dst] = self.m384(pixel_values=x384).pooler_output
             self.dst = None
@@ -482,7 +489,7 @@ class _Stage2:
             if self.byte_patches:
                 # Torchvision's fused rescale and normalization uses 127.5 for
                 # both mean and std. Padding is zero *after* normalization.
-                pixels = ((pixels.float() - 127.5) / 127.5).to(torch.bfloat16)
+                pixels = ((pixels.float() - 127.5) / 127.5).to(self.amp_dtype)
                 pixels.masked_fill_(~self.mask.bool().unsqueeze(-1), 0)
             out["naflex1024"][dst] = self.m_naf(
                 pixel_values=pixels, pixel_attention_mask=self.mask,
@@ -536,9 +543,10 @@ def extract_base_features(paths, bpool, bs_s1, bs_s2, workers, timings):
         }
 
     s1 = bpool.get_s1()
+    amp_dtype = bpool.amp_dtype
     cpu_fields = ("stats", "spatial_shapes")
     if bpool.resident:
-        s2 = _Stage2(bpool.get_s2())
+        s2 = _Stage2(bpool.get_s2(), amp_dtype)
         batch_size = max(bs_s1, bs_s2)
 
         def prep(path):
@@ -552,7 +560,7 @@ def extract_base_features(paths, bpool, bs_s1, bs_s2, workers, timings):
                 start = torch.cuda.Event(enable_timing=True)
                 end = torch.cuda.Event(enable_timing=True)
                 start.record()
-                _s1_forward(s1, data, out, off, bs_s1)
+                _s1_forward(s1, data, out, off, bs_s1, amp_dtype)
                 end.record()
                 events.append((start, end))
                 s2.forward(data, out, off, bs_s2)
@@ -565,13 +573,13 @@ def extract_base_features(paths, bpool, bs_s1, bs_s2, workers, timings):
     else:
         t0 = time.perf_counter()
         for off, data in zip(range(0, n, bs_s1), _prefetched(str_paths, bs_s1, workers, lambda p: prep1(*_rgb_512(p)), device, cpu_fields=cpu_fields)):
-            _s1_forward(s1, data, out, off, bs_s1)
+            _s1_forward(s1, data, out, off, bs_s1, amp_dtype)
         torch.cuda.synchronize()
         timings["stage1"] += time.perf_counter() - t0
         del s1, data
         bpool.release_s1()
 
-        s2 = _Stage2(bpool.get_s2())
+        s2 = _Stage2(bpool.get_s2(), amp_dtype)
         t0 = time.perf_counter()
         try:
             for off, data in zip(range(0, n, bs_s2), _prefetched(str_paths, bs_s2, workers, lambda p: s2.prepare(_rgb_512(p)[0]), device, cpu_fields=cpu_fields)):
@@ -640,8 +648,9 @@ def extract_pixai_features(
         px = data["pix"].permute(0, 3, 1, 2).float().div_(255.0)
         if use_minus1:
             px.sub_(0.5).div_(0.5)
-        px = px.to(torch.bfloat16)
-        with torch.autocast(device, torch.bfloat16):
+        amp_dtype = bpool.amp_dtype
+        px = px.to(amp_dtype)
+        with torch.autocast(device, amp_dtype):
             feat = pm.forward_feature(px)[-1]
             emb = pm.head_pool(feat.view(feat.shape[0], feat.shape[1], -1).permute(0, 2, 1))
             tlog = F.linear(emb, sub_w, sub_b)
@@ -1183,8 +1192,10 @@ def main(argv: list[str] | None = None) -> int:
     pix_names = pixai_meta["tag_names"] if pixai_meta is not None else []
 
     paths = collect_inputs(args.input)
+    amp_dtype = _vision_dtype(device)
+    dtype_label = "bf16" if amp_dtype is torch.bfloat16 else "fp16"
     band_info = f", band=[{cutoff-band_below:.2f},{cutoff+band_above:.2f}]+AR+comic" if args.mode == "auto" else ""
-    print(f"[anime-aes-judge] mode={args.mode}{band_info}, cutoff={cutoff:.2f} ({args.preset}), resident={resident} (VRAM={vram_total_gb:.1f}GB), inputs={len(paths)}", flush=True)
+    print(f"[anime-aes-judge] mode={args.mode}{band_info}, cutoff={cutoff:.2f} ({args.preset}), dtype={dtype_label}, resident={resident} (VRAM={vram_total_gb:.1f}GB), inputs={len(paths)}", flush=True)
     if not paths:
         return 0
 
@@ -1194,7 +1205,7 @@ def main(argv: list[str] | None = None) -> int:
     ref_acc = load_ref_trainpool(ref_path, need_pixai=may_need_pixai, n_trainpool=n_trainpool)
     ref_load_s = time.perf_counter() - t_ref0
 
-    bpool = BackbonePool(args.models_dir.resolve(), device=device, resident=resident, pixai_meta=pixai_meta)
+    bpool = BackbonePool(args.models_dir.resolve(), device=device, resident=resident, pixai_meta=pixai_meta, amp_dtype=amp_dtype)
     ref_acc.silva = bpool.silva
     ckpt_cache: dict[str, dict] = {}
     ref_gpu: dict[str, torch.Tensor] = {}

@@ -1,5 +1,9 @@
 # Anime Aesthetic Judge
 
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/roverstargazer1-max/anime-aes-judge/blob/main/notebooks/anime_aes_judge_colab.ipynb)
+[![Hugging Face Weights](https://img.shields.io/badge/Hugging%20Face-Weights%20v1.0.0-ffd21e?logo=huggingface)](https://huggingface.co/rover-stargazer/anime-aes-judge)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
 > **声明 / Disclaimer**
 > 本模型**纯属个人用途与个人审美偏好**训练，输出分数仅反映作者本人的主观二次元插画筛选口味，**不代表任何作品、画师或画风的客观艺术质量评价**。
 >
@@ -9,7 +13,9 @@
 
 ## 快速开始 / English quickstart
 
-Python 3.10+，推理需要支持 CUDA 的 NVIDIA GPU。按你的显卡和驱动安装 CUDA 版 PyTorch 和匹配的 torchvision，再安装本项目。下载完成后，打分和画廊可离线运行。
+Python 3.10+，推理需要支持 CUDA 的 NVIDIA GPU（Ampere 及以上显卡默认使用 `bfloat16`，T4 等旧卡自动回退 `float16`）。按你的显卡和驱动安装 CUDA 版 PyTorch 和匹配的 torchvision，再安装本项目。下载完成后，打分和画廊可离线运行。
+
+没有本地显卡或想把模型直接缓存到 Google Drive，可直接点上方 **Open in Colab** 打开 [notebooks/anime_aes_judge_colab.ipynb](notebooks/anime_aes_judge_colab.ipynb)（支持挂载 Google Drive、用 Colab 机房网络直接从 Hugging Face 拉取并同步缓存约 `9.3 GB` 模型、批量评分、在线打开交互式审核台以及反馈验分）。
 
 ```sh
 python -m pip install .
@@ -68,7 +74,7 @@ anime-aes-judge download --weights --from-local-dir ./release-assets
 anime-aes-judge download --check --models-dir ./models --weights-dir ./weights
 ```
 
-`--weights` 默认从 [Hugging Face 模型库（`rover-stargazer/anime-aes-judge`）](https://huggingface.co/rover-stargazer/anime-aes-judge) 的固定修订 `1993030c493a` 下载三份权重资产（合计约 `1.17 GiB`），同样支持 `--hf-endpoint` 镜像站；也可通过 `--from-local-dir` 从本地目录离线安装。所有文件均经内置 SHA-256 校验通过后才解包。只用 full 模式时可加 `--full-only`。只用 fast 时可对骨干下载和检查加 `--no-pixai`。NaFlex 视觉模型首次准备需要约 6.3 GB 临时磁盘空间。
+`--weights` 默认从 [Hugging Face 模型库（`rover-stargazer/anime-aes-judge`）](https://huggingface.co/rover-stargazer/anime-aes-judge) 的固定修订 `1993030c493a` 下载三份权重资产（合计约 `1.17 GiB`，**仅含自训评分头与匿名参考特征库**）；首次运行 `--all` 还会从 8 个开源 MIT / Apache-2.0 仓库自动拉取约 **`8.2 GB`** 的冻结视觉底座，两者均支持 `--hf-endpoint` 镜像站。权重也可通过 `--from-local-dir` 从本地目录离线安装，所有文件均经内置 SHA-256 校验通过后才解包。只用 full 模式时可加 `--full-only`。只用 fast 时可对骨干下载和检查加 `--no-pixai`（可省约 `1.86 GB`）。NaFlex 视觉模型首次准备需要约 6.3 GB 临时磁盘空间。
 
 已有骨干目录可以直接传给 `score --models-dir`，用相同的 `--models-dir` 和 `--weights-dir` 运行 `download --check` 可以确认所需文件是否齐全，无需联网。骨干固定修订和文件清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 

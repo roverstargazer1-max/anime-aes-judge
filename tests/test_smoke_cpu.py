@@ -112,6 +112,15 @@ class ArchitectureTests(unittest.TestCase):
             self.assertTrue((np.diff(signal) > 0).all())
             self.assertTrue(((score >= 1) & (score <= 10)).all())
 
+    def test_vision_dtype_selection(self):
+        from anime_aes_judge import scorer
+        with patch.object(torch.cuda, "get_device_capability", return_value=(8, 9)), patch.object(torch.cuda, "is_bf16_supported", return_value=True):
+            self.assertEqual(scorer._vision_dtype("cuda"), torch.bfloat16)
+        with patch.object(torch.cuda, "get_device_capability", return_value=(7, 5)), patch.object(torch.cuda, "is_bf16_supported", return_value=False):
+            self.assertEqual(scorer._vision_dtype("cuda"), torch.float16)
+        with patch.object(torch.cuda, "get_device_capability", return_value=(7, 5)), patch.object(torch.cuda, "is_bf16_supported", return_value=True):
+            self.assertEqual(scorer._vision_dtype("cuda"), torch.float16)
+
 
 class ImageOpsTests(TempCase):
     def test_rgb_alpha_palette_and_size(self):
